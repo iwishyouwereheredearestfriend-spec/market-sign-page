@@ -1,0 +1,42 @@
+name: pages
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q cryptography
+      # 水準ファイルとパスワードは Secrets から。ログには中身を出さない
+      - name: build
+        env:
+          LEVELS_JSON: ${{ secrets.LEVELS_JSON }}
+          PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
+        run: |
+          printf '%s' "$LEVELS_JSON" > levels.json
+          python3 parfait_sign.py > /dev/null 2>&1 || { echo "build failed"; exit 1; }
+          python3 encrypt.py out/dashboard.html site/index.html
+          touch site/.nojekyll
+          rm -f levels.json out/dashboard.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
