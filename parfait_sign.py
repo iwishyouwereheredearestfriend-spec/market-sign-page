@@ -51,7 +51,11 @@ def yahoo_daily(symbol):
     m = res["meta"]
     pt = int(m["regularMarketTime"])
     # 最後の足が「いま動いている足」かどうか（時刻が現在値の時刻と同じで、30分以内）
-    live = bool(bars) and last_ts == pt and time.time() - pt < 1800
+    # Yahooは動いている足の時刻を「現在値の時刻」で返すことも「取引日の始まり」で返すこともある。
+    # 現在値の時刻がその足の取引日の中にあり、取引時間がまだ終わっていなければ未確定とみなす
+    end = ((m.get("currentTradingPeriod") or {}).get("regular") or {}).get("end")
+    open_now = (time.time() < end) if end else (time.time() - pt < 1800)
+    live = bool(bars) and 0 <= pt - last_ts < 86400 and open_now and time.time() - pt < 3600
     return {"bars": bars, "price": float(m["regularMarketPrice"]), "ptime": pt, "live": live}
 
 
