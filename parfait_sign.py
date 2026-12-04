@@ -129,30 +129,30 @@ def run_check(c, bars, live=False):
     ok, why = _check(c, b)
     if live:
         d, o, h, l, cl = bars[-1]
-        why += "。動いている途中の %d/%d の足は、いまのところ%s（未確定）" % (d.month, d.day, "陰線" if cl < o else ("陽線" if cl > o else "同値"))
+        why += "。今日（%d/%d）はまだ取引の途中で、いまのところ%s（確定前）" % (d.month, d.day, "下げている" if cl < o else ("上げている" if cl > o else "変わらず"))
     return ok, why
 
 
 def _check(c, b):
     d, o, h, l, cl = b[-1]
     ph = b[-2][2]
-    tag = "%d/%d の日足" % (d.month, d.day)
+    tag = "%d/%d" % (d.month, d.day)
     bull, bear = cl > o, cl < o
     if c["type"] == "reject_above":
         touched = any(x[2] >= c["level"] for x in b[-5:])
         if not touched:
-            return False, "直近5本の日足は %s に届いていない" % fmt(c["level"])
-        return (bear, "%s は%s（始値 %s → 終値 %s）" % (tag, "陰線" if bear else ("陽線" if bull else "同値"), fmt(o), fmt(cl)))
+            return False, "この5日間、%s に届いた日はない" % fmt(c["level"])
+        return (bear, "%s は%s（始値 %s → 終値 %s）" % (tag, "下げて終わった" if bear else ("上げて終わった" if bull else "変わらず"), fmt(o), fmt(cl)))
     if c["type"] == "rebound_in_band":
         if not (l <= c["hi"]):
-            return False, "%s の安値 %s は、帯（%s 以下）に入っていない" % (tag, fmt(l), fmt(c["hi"]))
+            return False, "%s の安値は %s で、この価格帯（%s 以下）に入っていない" % (tag, fmt(l), fmt(c["hi"]))
         ok = bull and cl > ph
-        return ok, "%s は安値 %s。%s" % (tag, fmt(l), "陽線で前日の高値を上回って引けた" if ok else "陽線で前日高値を上回る形にはなっていない")
+        return ok, "%s の安値は %s。%s" % (tag, fmt(l), "上げて終わり、前の日の高値も超えた" if ok else "前の日の高値を超えて終わる形にはなっていない")
     if c["type"] == "rebound_below":
         if not any(x[3] < c["level"] for x in b[-5:]):
-            return False, "直近5本の日足は %s を割れていない" % fmt(c["level"])
+            return False, "この5日間、%s を下回った日はない" % fmt(c["level"])
         ok = bull and cl > ph
-        return ok, "%s は%s" % (tag, "陽線で前日の高値を上回って引けた" if ok else "陽線で前日高値を上回る形にはなっていない")
+        return ok, "%s は%s" % (tag, "上げて終わり、前の日の高値も超えた" if ok else "前の日の高値を超えて終わる形にはなっていない")
     return None, "未対応の判定"
 
 
@@ -358,16 +358,16 @@ def asset_html(a, data, now):
     if z:
         fg, bg, tag = TONE[z["tone"]]
         out.append('<div class="sign" style="background:%s;border-color:%s"><div class="tag" style="color:%s">いまの場所：%s</div>'
-                   '<div class="where">%s</div><div class="act"><b>12月号に書かれた対応</b>　%s</div></div>' % (bg, fg, fg, e(tag), e(z["name"]), e(z["action"])))
+                   '<div class="where">%s</div><div class="act"><b>記事に書かれた対応</b>　%s</div></div>' % (bg, fg, fg, e(tag), e(z["name"]), e(z["action"])))
     up, dn = nearest(a, p)
     bits = []
     if up:
         bits.append('上は <b>%s</b>（%s）まで <b>%+.1f%%</b>' % (fmt(up[0], dec), e(up[1]), (up[0] / p - 1) * 100))
     if dn:
         bits.append('下は <b>%s</b>（%s）まで <b>%+.1f%%</b>' % (fmt(dn[0], dec), e(dn[1]), (dn[0] / p - 1) * 100))
-    out.append('<p class="near">いちばん近い記事の水準：%s</p>' % "　／　".join(bits))
+    out.append('<p class="near">記事に出てくる数字のうち、いちばん近いもの：%s</p>' % "　／　".join(bits))
     out.append('<div class="five">')
-    desc = {"high": "表示期間でいちばん高い値", "rhigh": "いちばん新しい山（戻り高値）", "price": "", "rlow": "いちばん新しい谷（押し安値）", "low": "表示期間でいちばん安い値"}
+    desc = {"high": "表示期間でいちばん高い値", "rhigh": "いちばん新しい山", "price": "", "rlow": "いちばん新しい谷", "low": "表示期間でいちばん安い値"}
     for key, name, c in KEYS:
         v = fp[key]
         if key == "price":
@@ -381,11 +381,11 @@ def asset_html(a, data, now):
     out.append('</div>')
     out.append('<div class="scroll">' + chart_svg(a, data, fp) + '</div>')
     b0, b1 = data["bars"][-BARS:][0][0], data["bars"][-1][0]
-    out.append('<p class="note">日足 %d本（%d/%d/%d〜%d/%d）。左の文字は記事の水準、右の文字はこのツールが価格から計算した5つの値。'
-               '直近高値・直近安値は「前後%d本の日足より高い（安い）足」のうち、いちばん新しいもの。%s</p>' % (
+    out.append('<p class="note">1日ごとの値動き %d日ぶん（%d/%d/%d〜%d/%d）。左の文字は記事に出てくる数字、右の文字はこのツールが価格から計算した5つの値。'
+               '直近高値・直近安値は、前後%d日より高い（安い）日のうち、いちばん新しいもの。%s</p>' % (
                    len(data["bars"][-BARS:]), b0.year, b0.month, b0.day, b1.month, b1.day, PIVOT_K, e(data.get("note", ""))))
     if a.get("checks"):
-        out.append('<h3>足の形の確認（このツール独自の判定。記事に機械的な定義はない）</h3><table class="chk">')
+        out.append('<h3>値動きの確認（このツールが日ごとの値動きから機械的に判定。記事の判断そのものではない）</h3><table class="chk">')
         for c in a["checks"]:
             ok, why = run_check(c, data["bars"], data.get("live", False))
             out.append('<tr><td style="width:44%%">%s</td><td style="width:9%%" class="%s">%s</td><td>%s</td></tr>' % (
@@ -398,7 +398,7 @@ def asset_html(a, data, now):
 
 
 # ---------- 銘柄ごとのサイン ----------
-SIG = {"buy": ("買い", "#067647", "#E3F6EC"), "sell": ("売り・利確", "#B42318", "#FDECEA"),
+SIG = {"buy": ("買い", "#067647", "#E3F6EC"), "sell": ("売り", "#B42318", "#FDECEA"),
        "wait": ("待ち", "#344054", "#EEF2F6"), "none": ("—", "#667085", "#F2F4F7"), "na": ("取得不可", "#6941C6", "#F1ECFB")}
 
 
@@ -441,7 +441,7 @@ def ticker_rows(cfg, datas, quotes):
         row = {"sym": t["sym"], "name": t["name"], "desc": t["desc"], "price": price, "by": ""}
         if t.get("basis"):
             a, d = by_key[t["basis"]]
-            row["by"] = "NQ先物の位置で判定" if t["basis"] == "nq" else "金現物の位置で判定"
+            row["by"] = "NASDAQ100先物の値段で判定" if t["basis"] == "nq" else "金の値段で判定"
             if "error" in d:
                 row["sig"], row["text"] = "na", "もとになる価格を取得できない"
             else:
@@ -520,10 +520,10 @@ def rules_html(cfg, quotes):
                 continue
             n = r["stage"]
             if n == 0:
-                fg, bg, lab = "#475467", "#F2F4F7", "−%d%%に届いていない" % steps[0]
+                fg, bg, lab = "#475467", "#F2F4F7", "%d%%までは下がっていない" % steps[0]
             else:
                 fg, bg = ("#B54708", "#FFF4E0") if n < len(steps) else ("#B42318", "#FDECEA")
-                lab = "−%d%%を超えた（%d段階目）" % (steps[n - 1], n)
+                lab = "%d%%以上下がった（%d段階目）" % (steps[n - 1], n)
             out.append('<tr><td><b>%s</b><small>%s</small></td><td class="num">%s</td><td class="num">%s</td><td class="num">−%.1f%%</td><td><span class="pill" style="color:%s;background:%s">%s</span></td></tr>' % (
                 e(r["name"]), e(r["desc"]), f2(r["price"]), f2(r["high"]), r["drop"], fg, bg, lab))
         out.append('</table></div>')
