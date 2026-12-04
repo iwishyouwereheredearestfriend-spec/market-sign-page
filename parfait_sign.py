@@ -304,7 +304,7 @@ dl.fc dd{margin:0}
 .near b{font-variant-numeric:tabular-nums}
 table.chk{border-collapse:collapse;width:100%;font-size:14.5px}
 table.chk td{border-top:1px solid #EAECF0;padding:7px 8px;vertical-align:top}
-.yes{color:#067647;font-weight:700}.no{color:#475467;font-weight:700}
+.yes{color:#067647;font-weight:700;white-space:nowrap}.no{color:#475467;font-weight:700;white-space:nowrap}
 ul{margin:6px 0 0;padding-left:1.3em}li{margin:2px 0;font-size:14.5px}
 .note{color:#475467;font-size:13px;margin:8px 0 0}
 .err{background:#FDECEA;border-left:8px solid #B42318;padding:14px 18px;border-radius:8px;font-weight:700}
@@ -315,6 +315,20 @@ table.tk th{text-align:left;font-size:13px;color:#475467;border-bottom:2px solid
 table.tk td{border-top:1px solid #EAECF0;padding:8px;vertical-align:middle}
 table.tk small{display:block;color:#475467;font-size:12px}
 table.tk .num{font-variant-numeric:tabular-nums;font-weight:700}
+dl.ru{grid-template-columns:150px 1fr}
+.scroll{overflow-x:auto}
+@media (max-width:700px){
+.wrap{padding:16px 12px 40px}
+h1{font-size:22px}h2{font-size:19px}
+.card{padding:16px 14px}
+.quote{font-size:17px}
+dl.fc,dl.ru{grid-template-columns:1fr;gap:0}
+dl.fc dt{margin-top:10px}
+.five{grid-template-columns:repeat(2,1fr)}
+.sign .where{font-size:18px}
+table.tk{min-width:560px}
+table.chk td{padding:6px 4px}
+}
 .pill{display:inline-block;padding:2px 12px;border-radius:999px;font-weight:700;font-size:14px;white-space:nowrap}
 """
 
@@ -361,7 +375,7 @@ def asset_html(a, data, now):
             out.append('<div style="border-top-color:%s"><b style="color:%s">%s</b><span>%s</span><small>%d/%d　%s　いまから%+.1f%%</small></div>' % (
                 c, c, name, fmt(v[1], dec), d.month, d.day, desc[key], (v[1] / p - 1) * 100))
     out.append('</div>')
-    out.append(chart_svg(a, data, fp))
+    out.append('<div class="scroll">' + chart_svg(a, data, fp) + '</div>')
     b0, b1 = data["bars"][-BARS:][0][0], data["bars"][-1][0]
     out.append('<p class="note">日足 %d本（%d/%d/%d〜%d/%d）。左の文字は記事の水準、右の文字はこのツールが価格から計算した5つの値。'
                '直近高値・直近安値は「前後%d本の日足より高い（安い）足」のうち、いちばん新しいもの。%s</p>' % (
@@ -440,14 +454,76 @@ def ticker_rows(cfg, datas, quotes):
 
 def tickers_html(cfg, rows):
     e = html.escape
-    out = ['<section class="card"><h2>%s</h2><p class="meta">%s</p><table class="tk"><tr><th>銘柄</th><th>現在値</th><th>サイン</th><th>記事の条件</th></tr>' % (
+    out = ['<section class="card"><h2>%s</h2><p class="meta">%s</p><div class="scroll"><table class="tk"><tr><th>銘柄</th><th>現在値</th><th>サイン</th><th>記事の条件</th></tr>' % (
         e(cfg.get("tickers_title", "銘柄のサイン")), e(cfg.get("tickers_note", "")))]
     for r in rows:
         lab, fg, bg = SIG[r["sig"]]
         pr = "—" if r["price"] is None else fmt(r["price"], 0 if r["price"] >= 1000 else 2)
         out.append('<tr><td><b>%s</b><small>%s</small></td><td class="num">%s</td><td><span class="pill" style="color:%s;background:%s">%s</span></td><td>%s%s</td></tr>' % (
             e(r["name"]), e(r["desc"]), pr, fg, bg, lab, e(r["text"]), ('<small>%s</small>' % e(r["by"])) if r["by"] else ""))
-    out.append('</table></section>')
+    out.append('</table></div></section>')
+    return "".join(out)
+
+
+# ---------- 損切り・利食いルール（文言と段階は levels.json） ----------
+def high_since(symbol, rng):
+    j = _get("https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=1d" % (urllib.parse.quote(symbol), rng), timeout=12)
+    r = j["chart"]["result"][0]
+    hs = [h for h in r["indicators"]["quote"][0]["high"] if h is not None]
+    return max(hs + [float(r["meta"]["regularMarketPrice"])])
+
+
+def trail_stage(steps, drop):
+    """drop: 高値からの下落率（%、正の数）。届いている段階の数"""
+    return sum(1 for x in steps if drop >= x)
+
+
+def trail_rows(cfg, quotes):
+    ru = cfg.get("rules") or {}
+    ts = [t for t in cfg.get("tickers", []) if t.get("trail")]
+    steps = ru.get("trail_steps", [])
+
+    def one(t):
+        row = {"name": t["name"], "desc": t["desc"], "price": quotes.get(t["sym"]), "high": None, "drop": None, "stage": 0}
+        try:
+            if row["price"] is not None:
+                row["high"] = max(high_since(t["sym"], ru.get("trail_range", "3mo")), row["price"])
+                row["drop"] = (row["high"] - row["price"]) / row["high"] * 100
+                row["stage"] = trail_stage(steps, row["drop"])
+        except Exception:
+            pass
+        return row
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        return list(ex.map(one, ts))
+
+
+def rules_html(cfg, quotes):
+    ru = cfg.get("rules")
+    if not ru:
+        return ""
+    e = html.escape
+    steps = ru.get("trail_steps", [])
+    out = ['<section class="card"><h2>%s</h2><p class="meta">%s</p><dl class="fc ru">%s</dl>' % (
+        e(ru["title"]), e(ru.get("note", "")), "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(v)) for k, v in ru["items"]))]
+    rows = trail_rows(cfg, quotes)
+    if rows and steps:
+        out.append('<h3>%s</h3><p class="meta">%s</p><div class="scroll"><table class="tk"><tr><th>銘柄</th><th>現在値</th><th>3か月の高値</th><th>高値から</th><th>段階</th></tr>' % (
+            e(ru.get("trail_title", "")), e(ru.get("trail_note", ""))))
+        f2 = lambda v: fmt(v, 0 if v >= 1000 else 2)
+        for r in rows:
+            if r["drop"] is None:
+                out.append('<tr><td><b>%s</b><small>%s</small></td><td class="num">—</td><td class="num">—</td><td>—</td><td>価格を取得できない</td></tr>' % (e(r["name"]), e(r["desc"])))
+                continue
+            n = r["stage"]
+            if n == 0:
+                fg, bg, lab = "#475467", "#F2F4F7", "−%d%%に届いていない" % steps[0]
+            else:
+                fg, bg = ("#B54708", "#FFF4E0") if n < len(steps) else ("#B42318", "#FDECEA")
+                lab = "−%d%%を超えた（%d段階目）" % (steps[n - 1], n)
+            out.append('<tr><td><b>%s</b><small>%s</small></td><td class="num">%s</td><td class="num">%s</td><td class="num">−%.1f%%</td><td><span class="pill" style="color:%s;background:%s">%s</span></td></tr>' % (
+                e(r["name"]), e(r["desc"]), f2(r["price"]), f2(r["high"]), r["drop"], fg, bg, lab))
+        out.append('</table></div>')
+    out.append('</section>')
     return "".join(out)
 
 
@@ -520,6 +596,14 @@ def sync_icloud():
         if not os.path.exists(dst) or open(dst, "rb").read() != src:
             with open(dst, "wb") as fh:
                 fh.write(src)
+        # iPhoneでタップしたときに開く共有ページの行き先（URLと合言葉はコードに書かない）
+        au = json.load(open(os.path.join(HERE, "share_auth.json"), encoding="utf-8"))
+        if au.get("pages_url") and au.get("pages_password"):
+            link = json.dumps({"url": au["pages_url"] + "#k=" + urllib.parse.quote(au["pages_password"], safe="")}).encode()
+            d2 = os.path.join(ICLOUD, "parfait-share.json")
+            if not os.path.exists(d2) or open(d2, "rb").read() != link:
+                with open(d2, "wb") as fh:
+                    fh.write(link)
     except Exception:
         pass
 
@@ -586,6 +670,7 @@ def build(cfg=None, datas=None, quotes=None):
         parts.append(asset_html(a, data, now))
     if cfg.get("tickers"):
         parts.append(tickers_html(cfg, ticker_rows(cfg, datas, quotes or {})))
+    parts.append(rules_html(cfg, quotes or {}))
     parts.append('<p class="foot">このページは「いまの価格が、記事のどの水準のあたりにあるか」を示すだけで、売買を勧めるものではない。'
                  '水準と文言は %s のもの。月が替わったら levels.json を書き換える。転載・共有はしない。</p></div></body></html>' % e(cfg["issue"]))
     return "".join(parts)
@@ -617,6 +702,11 @@ def self_test():
     for a in cfg["assets"]:
         for z in a["zones"]:
             ok = ok and all(k in z["sig"] for k in set(t["kind"] for t in cfg.get("tickers", []) if t.get("basis") == a["key"]))
+    steps = (cfg.get("rules") or {}).get("trail_steps", [])
+    for i, x in enumerate(steps):
+        got = (trail_stage(steps, x - 0.01), trail_stage(steps, x))
+        print("高値から−%.2f%% → %d段階 / −%d%% → %d段階" % (x - 0.01, got[0], x, got[1]))
+        ok = ok and got == (i, i + 1)
     print("TEST", "OK" if ok else "NG")
     return ok
 

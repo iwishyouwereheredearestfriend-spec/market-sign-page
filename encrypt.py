@@ -36,7 +36,10 @@ async function go(pw,quiet){
   catch(e){if(!quiet)document.getElementById("m").textContent="パスワードが違う";try{localStorage.removeItem("pw")}catch(e){}}
 }
 document.getElementById("f").addEventListener("submit",e=>{e.preventDefault();document.getElementById("m").textContent="";go(document.getElementById("p").value,false)});
-try{const s=localStorage.getItem("pw");if(s)go(s,true)}catch(e){}
+(function(){let k=null;
+  try{const m=/^#k=(.+)$/.exec(location.hash);if(m){k=decodeURIComponent(m[1]);history.replaceState(null,"",location.pathname+location.search)}}catch(e){}
+  if(k){go(k,true);return}
+  try{const s=localStorage.getItem("pw");if(s)go(s,true)}catch(e){}})();
 </script></body></html>"""
 page = page.replace("__SALT__", b(salt)).replace("__IV__", b(iv)).replace("__CT__", b(ct)).replace("__ITER__", str(ITER))
 os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
