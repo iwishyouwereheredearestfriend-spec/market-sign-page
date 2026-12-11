@@ -539,7 +539,7 @@ def conv_html(cfg, conv, nq_now):
         diff = "—" if kind == "now" else "%+.1f%%" % ((v / nq_now - 1) * 100)
         out.append('<tr class="cv-%s"><td class="num">%s</td><td>%s</td><td class="num">%s</td>%s</tr>' % (
             kind if kind in ("buy", "sell", "now") else "ref", fmt(v), e(lab), diff,
-            "".join('<td class="num">%s</td>' % fmt(conv_price(v, conv[x["sym"]][0], conv[x["sym"]][1], x.get("mult", 1)), x.get("dec", 1)) for x in cols)))
+            "".join('<td class="num">%s</td>' % (lambda pr, x=x: fmt(pr, x.get("dec", 1)) if pr > 0 else "—")(conv_price(v, conv[x["sym"]][0], conv[x["sym"]][1], x.get("mult", 1))) for x in cols)))
     out.append('</table></div><p class="meta" style="margin:10px 0 0">%s</p></section>' % e(cv.get("foot", "")))
     return "".join(out)
 
@@ -803,7 +803,7 @@ def self_test():
     for a in cfg["assets"]:
         for z in a["zones"]:
             ok = ok and all(k in z["sig"] for k in set(t["kind"] for t in cfg.get("tickers", []) if t.get("basis") == a["key"]))
-    for etf, nq, lv, m, want in ((600.0, 25000.0, 25000.0, 3, 600.0), (600.0, 25000.0, 22500.0, 1, 540.0), (40.0, 25000.0, 22500.0, 3, 28.0), (40.0, 25000.0, 27500.0, 2, 48.0)):
+    for etf, nq, lv, m, want in ((600.0, 25000.0, 25000.0, 3, 600.0), (600.0, 25000.0, 22500.0, 1, 540.0), (40.0, 25000.0, 22500.0, 3, 28.0), (40.0, 25000.0, 27500.0, 2, 48.0), (20.0, 25000.0, 22500.0, -3, 26.0)):
         got = conv_price(lv, etf, nq, m)
         print("換算 先物%s→%s 銘柄%s ×%d → %.2f（期待 %.2f）" % (fmt(nq), fmt(lv), etf, m, got, want)); ok = ok and abs(got - want) < 1e-9
     steps = (cfg.get("rules") or {}).get("trail_steps", [])
