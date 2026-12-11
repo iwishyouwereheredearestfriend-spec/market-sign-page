@@ -8,7 +8,7 @@
 - 標準ライブラリのみ。  python3 parfait_sign.py            → out/dashboard.html を作る
                         python3 parfait_sign.py --test     → 帯の境界の判定テスト
 """
-import json, os, sys, time, html, urllib.request, urllib.parse, concurrent.futures, datetime as dt
+import json, os, re, sys, time, html, urllib.request, urllib.parse, concurrent.futures, datetime as dt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEVELS = os.path.join(HERE, "levels.json")
@@ -292,6 +292,21 @@ h3{font-size:15px;margin:18px 0 6px;color:#344054}
 .meta{color:#475467;font-size:13px;margin:0 0 12px}
 .quote{background:#FFF7D6;border-left:6px solid #F5B301;padding:12px 16px;font-size:19px;font-weight:700;border-radius:4px}
 .quote small{display:block;font-weight:400;font-size:13px;color:#475467}
+.quote b{color:#B54708}
+ul.sum{margin:12px 0 0;padding:12px 16px 12px 34px;background:#F2F6FF;border-radius:8px;font-size:16px;line-height:1.75}
+ul.sum li{margin:2px 0}
+ul.sum b{color:#1D4ED8}
+.fc2{margin:14px 0 0}
+.fcrow{display:grid;grid-template-columns:138px 1fr;gap:16px;padding:12px 0;border-top:1px solid #EAECF0;align-items:start}
+.fck{font-weight:700;font-size:14px;padding:5px 8px;border-radius:8px;text-align:center;line-height:1.4}
+.fcrow ul{margin:0;padding-left:1.15em}
+.fcrow li{margin:3px 0;line-height:1.7;font-size:15.5px;color:#1D2939}
+.fcrow li::marker{color:#98A2B3}
+.t-buy .fck{background:#E3F6EC;color:#067647}.t-buy b{color:#067647}
+.t-sell .fck{background:#FDECEC;color:#B42318}.t-sell b{color:#B42318}
+.t-wait .fck{background:#EEF2F6;color:#344054}.t-wait b{color:#101828;background:linear-gradient(transparent 62%,#FFE58A 62%)}
+.t-info .fck{background:#E8F0FE;color:#1D4ED8}.t-info b{color:#1D4ED8}
+.src{color:#667085;font-size:12px;font-weight:400;white-space:nowrap}
 dl.fc{display:grid;grid-template-columns:120px 1fr;gap:6px 16px;margin:16px 0 0}
 dl.fc dt{font-weight:700;color:#1D4ED8}
 dl.fc dd{margin:0}
@@ -328,6 +343,9 @@ h1{font-size:22px}h2{font-size:19px}
 .quote{font-size:17px}
 dl.fc,dl.ru{grid-template-columns:1fr;gap:0}
 dl.fc dt{margin-top:10px}
+.fcrow{grid-template-columns:1fr;gap:6px;padding:10px 0}
+.fck{justify-self:start;padding:3px 10px}
+ul.sum{font-size:15px}
 .five{grid-template-columns:repeat(2,1fr)}
 .sign .where{font-size:18px}
 table.tk{min-width:560px}
@@ -655,6 +673,20 @@ def status(cfg=None, datas=None, quotes=None):
     return out
 
 
+def rich(text):
+    """levels.json の文を画面用に直す。**…** は強調、（週報）（12/8〜10）のような出どころは小さく薄く。"""
+    t = html.escape(text)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    return re.sub(r"（((?:週報|日報|Xの投稿|[0-9]{1,2}/[0-9])[^（）]{0,16})）", r'<span class="src">（\1）</span>', t)
+
+
+def fc_row(pt):
+    """相場予想の1行。pt = [見出し, 文 または 文のリスト, 色の種類(buy/sell/wait/info。省略可)]"""
+    body = pt[1] if isinstance(pt[1], list) else [pt[1]]
+    tone = pt[2] if len(pt) > 2 and pt[2] in ("buy", "sell", "wait", "info") else "info"
+    return '<div class="fcrow t-%s"><div class="fck">%s</div><ul>%s</ul></div>' % (tone, html.escape(pt[0]), "".join("<li>%s</li>" % rich(x) for x in body))
+
+
 def build(cfg=None, datas=None, quotes=None):
     cfg = cfg or json.load(open(LEVELS, encoding="utf-8"))
     now = dt.datetime.now(JST)
@@ -665,9 +697,10 @@ def build(cfg=None, datas=None, quotes=None):
     parts.append('<h1>今月の相場予想と、いまのサイン</h1><p class="sub">東大ぱふぇっと氏の相場予測note %s（%s）をもとにした、購読者本人の学習用メモ。表示の更新：%s</p>' % (
         e(cfg["issue"]), e(cfg["as_of"]), now.strftime("%Y/%m/%d %H:%M")))
     parts.append('<section class="card"><h2>今月の相場予想（%s）</h2><p class="meta">%s時点の記述。記事は毎日書き足されるので、新しい更新があればそちらを優先する。</p>'
-                 '<div class="quote">%s<small>%s</small></div><dl class="fc">%s</dl></section>' % (
-                     e(cfg["issue"]), e(cfg["as_of"]), e(f["headline"]), e(f["headline_note"]),
-                     "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(v)) for k, v in f["points"])))
+                 '<div class="quote">%s<small>%s</small></div>%s<div class="fc2">%s</div></section>' % (
+                     e(cfg["issue"]), e(cfg["as_of"]), rich(f["headline"]), e(f["headline_note"]),
+                     '<ul class="sum">%s</ul>' % "".join("<li>%s</li>" % rich(x) for x in f["summary"]) if f.get("summary") else "",
+                     "".join(fc_row(pt) for pt in f["points"])))
     if datas is None:
         cfg, datas, quotes = gather(cfg)
     for a, data in zip(cfg["assets"], datas):
