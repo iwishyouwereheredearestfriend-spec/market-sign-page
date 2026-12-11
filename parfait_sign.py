@@ -334,6 +334,14 @@ table.tk th{text-align:left;font-size:13px;color:#475467;border-bottom:2px solid
 table.tk td{border-top:1px solid #EAECF0;padding:8px;vertical-align:middle}
 table.tk small{display:block;color:#475467;font-size:12px}
 table.tk .num{font-variant-numeric:tabular-nums;font-weight:700}
+table.cv th small{display:inline;margin-left:4px;font-weight:400}
+table.cv th{white-space:nowrap}
+table.cv td.num,table.cv th:nth-child(n+3){text-align:right;white-space:nowrap}
+table.cv th:first-child,table.cv td:first-child{text-align:right}
+tr.cv-buy td:first-child,tr.cv-buy td:nth-child(2){color:#067647}
+tr.cv-sell td:first-child,tr.cv-sell td:nth-child(2){color:#B42318}
+tr.cv-ref td:nth-child(2){color:#475467}
+tr.cv-now td{background:#FFF7D6;font-weight:700}
 dl.ru{grid-template-columns:150px 1fr}
 .scroll{overflow-x:auto}
 @media (max-width:700px){
@@ -484,6 +492,55 @@ def tickers_html(cfg, rows):
         out.append('<tr><td><b>%s</b><small>%s</small></td><td class="num">%s</td><td><span class="pill" style="color:%s;background:%s">%s</span></td><td>%s%s</td></tr>' % (
             e(r["name"]), e(r["desc"]), pr, fg, bg, lab, e(r["text"]), ('<small>%s</small>' % e(r["by"])) if r["by"] else ""))
     out.append('</table></div></section>')
+    return "".join(out)
+
+
+# ---------- 先物の目安を、銘柄の値段に直す（目安の数字と銘柄は levels.json の convert） ----------
+def conv_price(level, etf, nq, mult=1):
+    """先物が nq のとき銘柄が etf だった。先物が level になったときの銘柄の値段。mult=2・3 は「いまから一気に動いた場合」の目安"""
+    return etf * (1 + mult * (level / nq - 1))
+
+
+def _bars5(symbol):
+    j = _get("https://query1.finance.yahoo.com/v8/finance/chart/%s?range=5d&interval=5m" % symbol.replace("=", "%3D"))
+    r = j["chart"]["result"][0]
+    return {t: c for t, c in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]) if c}
+
+
+def load_conv(cfg):
+    """先物と各銘柄の5分足を取り、両方に値がある最後の時刻の値段を組にして返す。{sym: (銘柄の値段, 先物の値段, 時刻)}"""
+    cv = cfg.get("convert")
+    if not cv:
+        return None
+    syms = [x["sym"] for x in cv["symbols"]]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+        got = list(ex.map(_bars5, [cv.get("base", "NQ=F")] + syms))
+    nq, out = got[0], {}
+    for sym, q in zip(syms, got[1:]):
+        ts = sorted(set(q) & set(nq))
+        if ts:
+            out[sym] = (q[ts[-1]], nq[ts[-1]], ts[-1])
+    return out or None
+
+
+def conv_html(cfg, conv, nq_now):
+    cv = cfg["convert"]; e = html.escape
+    cols = [x for x in cv["symbols"] if x["sym"] in conv]
+    if not cols:
+        return ""
+    t0 = max(v[2] for v in conv.values())
+    when = dt.datetime.fromtimestamp(t0, JST).strftime("%m/%d %H:%M")
+    out = ['<section class="card"><h2>%s</h2><p class="meta">%s　換算のもとにした値段：%s（日本時間）の先物 %s と、同じ時刻の各銘柄。</p>'
+           '<div class="scroll"><table class="tk cv"><tr><th>先物の目安</th><th>意味</th><th>いまとの差</th>%s</tr>' % (
+               e(cv["title"]), e(cv["note"]), when, fmt(conv[cols[0]["sym"]][1]),
+               "".join("<th>%s%s</th>" % (e(x["name"]), "<small>目安</small>" if x.get("mult", 1) != 1 else "") for x in cols))]
+    rows = [(float(v), lab, kind) for v, lab, kind in cv["levels"]] + [(float(nq_now), "いまの先物の値段", "now")]
+    for v, lab, kind in sorted(rows, reverse=True):
+        diff = "—" if kind == "now" else "%+.1f%%" % ((v / nq_now - 1) * 100)
+        out.append('<tr class="cv-%s"><td class="num">%s</td><td>%s</td><td class="num">%s</td>%s</tr>' % (
+            kind if kind in ("buy", "sell", "now") else "ref", fmt(v), e(lab), diff,
+            "".join('<td class="num">%s</td>' % fmt(conv_price(v, conv[x["sym"]][0], conv[x["sym"]][1], x.get("mult", 1)), x.get("dec", 1)) for x in cols)))
+    out.append('</table></div><p class="meta" style="margin:10px 0 0">%s</p></section>' % e(cv.get("foot", "")))
     return "".join(out)
 
 
@@ -707,6 +764,13 @@ def build(cfg=None, datas=None, quotes=None):
         parts.append(asset_html(a, data, now))
     if cfg.get("tickers"):
         parts.append(tickers_html(cfg, ticker_rows(cfg, datas, quotes or {})))
+    if cfg.get("convert"):
+        try:
+            conv = load_conv(cfg)
+            if conv:
+                parts.append(conv_html(cfg, conv, datas[0]["price"]))
+        except Exception as ex:      # 換算は補助の表。取れないときは表を出さず、ほかの表示は続ける
+            print("convert skipped:", type(ex).__name__, file=sys.stderr)
     parts.append(rules_html(cfg, quotes or {}))
     parts.append('<p class="foot">このページは「いまの価格が、記事のどの水準のあたりにあるか」を示すだけで、売買を勧めるものではない。'
                  '水準と文言は %s のもの。月が替わったら levels.json を書き換える。転載・共有はしない。</p></div></body></html>' % e(cfg["issue"]))
@@ -739,6 +803,9 @@ def self_test():
     for a in cfg["assets"]:
         for z in a["zones"]:
             ok = ok and all(k in z["sig"] for k in set(t["kind"] for t in cfg.get("tickers", []) if t.get("basis") == a["key"]))
+    for etf, nq, lv, m, want in ((600.0, 25000.0, 25000.0, 3, 600.0), (600.0, 25000.0, 22500.0, 1, 540.0), (40.0, 25000.0, 22500.0, 3, 28.0), (40.0, 25000.0, 27500.0, 2, 48.0)):
+        got = conv_price(lv, etf, nq, m)
+        print("換算 先物%s→%s 銘柄%s ×%d → %.2f（期待 %.2f）" % (fmt(nq), fmt(lv), etf, m, got, want)); ok = ok and abs(got - want) < 1e-9
     steps = (cfg.get("rules") or {}).get("trail_steps", [])
     for i, x in enumerate(steps):
         got = (trail_stage(steps, x - 0.01), trail_stage(steps, x))
