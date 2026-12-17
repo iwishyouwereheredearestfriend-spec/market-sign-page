@@ -358,6 +358,8 @@ ul.sum{font-size:15px}
 .sign .where{font-size:18px}
 table.tk{min-width:560px}
 table.chk td{padding:6px 4px}
+table.wt{min-width:0;font-size:13px}table.wt th,table.wt td{padding:7px 3px}
+table.wt th small{display:block;margin:0;font-size:10.5px}
 }
 .pill{display:inline-block;padding:2px 12px;border-radius:999px;font-weight:700;font-size:14px;white-space:nowrap}
 """
@@ -545,6 +547,47 @@ def conv_html(cfg, conv, nq_now):
 
 
 # ---------- 損切り・利食いルール（文言と段階は levels.json） ----------
+# ---------- 参考の目安（売買のサインは出さない。対象と数字は levels.json の watch） ----------
+def watch_side(price, level):
+    return "上" if price > level else "下" if price < level else "ちょうど"
+
+
+def load_watch(w):
+    """[{'name','price','ptime','ended'} または {'name','error'}] を contracts の順に返す"""
+    def one(c):
+        try:
+            m = _get("https://query1.finance.yahoo.com/v8/finance/chart/%s?range=5d&interval=1d" % urllib.parse.quote(c["sym"]), timeout=12)["chart"]["result"][0]["meta"]
+            ended = bool(c.get("until")) and dt.datetime.now(JST) >= dt.datetime.strptime(c["until"], "%Y-%m-%d %H:%M").replace(tzinfo=JST)
+            return {"name": c["name"], "price": float(m["regularMarketPrice"]), "ptime": int(m["regularMarketTime"]), "ended": ended}
+        except Exception as ex:
+            return {"name": c["name"], "error": type(ex).__name__}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        return list(ex.map(one, w["contracts"]))
+
+
+def watch_html(w, got):
+    e = html.escape
+
+    def head(g):
+        if "error" in g:
+            return "<th>%s<small>取得できない</small></th>" % e(g["name"])
+        t = dt.datetime.fromtimestamp(g["ptime"], JST).strftime("%m/%d %H:%M")
+        return "<th>%s<small>%s</small></th>" % (e(g["name"]), "取引終了" if g["ended"] else t)
+
+    def cell(g, v):
+        if "error" in g or g["ended"]:
+            return '<td class="num">—</td>'
+        return '<td class="num">%s %+.1f%%</td>' % (watch_side(g["price"], v), (g["price"] / v - 1) * 100)
+    out = ['<section class="card"><h2>%s</h2><p class="meta">%s</p><div class="scroll"><table class="tk cv wt"><tr><th>目安</th><th>意味</th>%s</tr>' % (
+        e(w["title"]), e(w["note"]), "".join(head(g) for g in got))]
+    out.append('<tr class="cv-now"><td class="num">—</td><td>いまの値段</td>%s</tr>' % "".join(
+        '<td class="num">%s</td>' % ("—" if "error" in g else fmt(g["price"], w.get("decimals", 0))) for g in got))
+    for v, lab in sorted(w["levels"], reverse=True):
+        out.append('<tr class="cv-ref"><td class="num">%s</td><td>%s</td>%s</tr>' % (fmt(v), e(lab), "".join(cell(g, v) for g in got)))
+    out.append('</table></div><ul>%s</ul></section>' % "".join("<li>%s</li>" % rich(x) for x in w.get("foot", [])))
+    return "".join(out)
+
+
 def high_since(symbol, rng):
     j = _get("https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=1d" % (urllib.parse.quote(symbol), rng), timeout=12)
     r = j["chart"]["result"][0]
@@ -762,6 +805,9 @@ def build(cfg=None, datas=None, quotes=None):
         cfg, datas, quotes = gather(cfg)
     for a, data in zip(cfg["assets"], datas):
         parts.append(asset_html(a, data, now))
+        for w in cfg.get("watch", []):      # 参考の欄。ウィジェットには出さない
+            if w["after"] == a["key"]:
+                parts.append(watch_html(w, load_watch(w)))
     if cfg.get("tickers"):
         parts.append(tickers_html(cfg, ticker_rows(cfg, datas, quotes or {})))
     if cfg.get("convert"):
@@ -806,6 +852,11 @@ def self_test():
     for etf, nq, lv, m, want in ((600.0, 25000.0, 25000.0, 3, 600.0), (600.0, 25000.0, 22500.0, 1, 540.0), (40.0, 25000.0, 22500.0, 3, 28.0), (40.0, 25000.0, 27500.0, 2, 48.0), (20.0, 25000.0, 22500.0, -3, 26.0)):
         got = conv_price(lv, etf, nq, m)
         print("換算 先物%s→%s 銘柄%s ×%d → %.2f（期待 %.2f）" % (fmt(nq), fmt(lv), etf, m, got, want)); ok = ok and abs(got - want) < 1e-9
+    for w in cfg.get("watch", []):
+        ok = ok and w["after"] in [a["key"] for a in cfg["assets"]]
+        for v, _ in w["levels"]:
+            got = [watch_side(p, v) for p in (v - 0.25, v, v + 0.25)]
+            print("参考 %s の前後 → %s" % (fmt(v), " / ".join(got))); ok = ok and got == ["下", "ちょうど", "上"]
     steps = (cfg.get("rules") or {}).get("trail_steps", [])
     for i, x in enumerate(steps):
         got = (trail_stage(steps, x - 0.01), trail_stage(steps, x))
